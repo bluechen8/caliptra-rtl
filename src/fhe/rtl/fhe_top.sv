@@ -291,6 +291,19 @@ module fhe_top
   assign evk_row = hwif_out.FHE_EVK.ROW.value;
   // EVKGEN needs a key-switching prime above the key level, so FHE_L >= 2.
   localparam bit EVKGEN_EN = FHE_L >= 2;
+  // REFRESH output ratio (docs/fhe/22): r = (2^20 + M) * 2^(E - 20). E > 20 is
+  // refused before any pass; that depends only on the register, never on data.
+  // A shift past 67 rounds every coefficient to 0, as 67 does, so it is clamped.
+  logic signed [7:0] ratio_e;
+  logic signed [9:0] ratio_s;
+  logic [20:0] ratio_mul;
+  logic [6:0]  ratio_shift;
+  logic        ratio_bad;
+  assign ratio_e     = $signed(hwif_out.FHE_REFRESH_RATIO.E.value);
+  assign ratio_s     = 10'sd20 - 10'(ratio_e);
+  assign ratio_bad   = ratio_e > 8'sd20;
+  assign ratio_mul   = {1'b1, hwif_out.FHE_REFRESH_RATIO.M.value};
+  assign ratio_shift = ratio_s > 10'sd67 ? 7'd67 : ratio_s[6:0];
 
   // The slots a command uses must be 4-byte aligned (the DMA's 32-bit beats;
   // a protocol v5 blob body sits at +20) and must not run past the DMA's
@@ -338,6 +351,8 @@ module fhe_top
         precheck = FHE_EC_BAD_GALOIS;
       else if (cmd_in == FHE_EVKGEN && evk_row >= cfg_l)
         precheck = FHE_EC_BAD_ROW;
+      else if (cmd_in == FHE_REFRESH && ratio_bad)
+        precheck = FHE_EC_BAD_RATIO;
       else if (!slots_ok)
         precheck = FHE_EC_BAD_ADDR;
       else if (!dma_idle)
@@ -456,6 +471,7 @@ module fhe_top
     hwif_in.FHE_CAP.L.next             = 4'(FHE_L);
     hwif_in.FHE_CAP.FFT_GENERATED.next = 1'b1;  // twiddles are always generated
     hwif_in.FHE_CAP.EVKGEN.next        = EVKGEN_EN;
+    hwif_in.FHE_CAP.REFRESH_RATIO.next = 1'b1;
     hwif_in.FHE_CAP.RSVD0.next         = '0;
     hwif_in.FHE_CAP.DMA_STREAM.next    = 1'b1;
     hwif_in.FHE_CAP.RSVD1.next         = '0;
@@ -472,6 +488,8 @@ module fhe_top
 
     hwif_in.FHE_EVK.GALOIS.hwclr = zeroize;
     hwif_in.FHE_EVK.ROW.hwclr    = zeroize;
+    hwif_in.FHE_REFRESH_RATIO.E.hwclr = zeroize;
+    hwif_in.FHE_REFRESH_RATIO.M.hwclr = zeroize;
 
     for (int s = 0; s < 4; s++) begin
       hwif_in.FHE_SLOT[s].BASE_L.ADDR.hwclr = zeroize;
@@ -572,6 +590,7 @@ module fhe_top
   ) core (
     .k_kg(k_kg), .k_kw(k_kw), .k_scale(k_scale),
     .k_gad(k_gad), .k_perm_h(evk_h[FHE_LOGN:0]),
+    .ratio_mul(ratio_mul), .ratio_shift(ratio_shift),
     .clk                (core_clk),
     .reseed_en          (w_reseed_en),
     .prng_rst_i         (fhe_prng_rst),

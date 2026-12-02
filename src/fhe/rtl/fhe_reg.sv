@@ -98,6 +98,7 @@ module fhe_reg (
             logic BASE_H;
         } [4-1:0]FHE_SLOT;
         logic FHE_EVK;
+        logic FHE_REFRESH_RATIO;
     } decoded_reg_strb_t;
     decoded_reg_strb_t decoded_reg_strb;
     logic decoded_strb_is_external;
@@ -130,6 +131,7 @@ module fhe_reg (
             decoded_reg_strb.FHE_SLOT[i0].BASE_H = cpuif_req_masked & (cpuif_addr == 7'h34 + i0*7'h8);
         end
         decoded_reg_strb.FHE_EVK = cpuif_req_masked & (cpuif_addr == 7'h54);
+        decoded_reg_strb.FHE_REFRESH_RATIO = cpuif_req_masked & (cpuif_addr == 7'h58);
         decoded_strb_is_external = is_external;
         external_req = is_external;
     end
@@ -206,6 +208,16 @@ module fhe_reg (
                 logic load_next;
             } ROW;
         } FHE_EVK;
+        struct packed{
+            struct packed{
+                logic [7:0] next;
+                logic load_next;
+            } E;
+            struct packed{
+                logic [19:0] next;
+                logic load_next;
+            } M;
+        } FHE_REFRESH_RATIO;
     } field_combo_t;
     field_combo_t field_combo;
 
@@ -260,6 +272,14 @@ module fhe_reg (
                 logic [3:0] value;
             } ROW;
         } FHE_EVK;
+        struct packed{
+            struct packed{
+                logic [7:0] value;
+            } E;
+            struct packed{
+                logic [19:0] value;
+            } M;
+        } FHE_REFRESH_RATIO;
     } field_storage_t;
     field_storage_t field_storage;
 
@@ -548,6 +568,54 @@ module fhe_reg (
         end
     end
     assign hwif_out.FHE_EVK.ROW.value = field_storage.FHE_EVK.ROW.value;
+    // Field: fhe_reg.FHE_REFRESH_RATIO.E
+    always_comb begin
+        automatic logic [7:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.FHE_REFRESH_RATIO.E.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.FHE_REFRESH_RATIO && decoded_req_is_wr && hwif_in.fhe_ready) begin // SW write
+            next_c = (field_storage.FHE_REFRESH_RATIO.E.value & ~decoded_wr_biten[7:0]) | (decoded_wr_data[7:0] & decoded_wr_biten[7:0]);
+            load_next_c = '1;
+        end else if(hwif_in.FHE_REFRESH_RATIO.E.hwclr) begin // HW Clear
+            next_c = '0;
+            load_next_c = '1;
+        end
+        field_combo.FHE_REFRESH_RATIO.E.next = next_c;
+        field_combo.FHE_REFRESH_RATIO.E.load_next = load_next_c;
+    end
+    always_ff @(posedge clk or negedge hwif_in.reset_b) begin
+        if(~hwif_in.reset_b) begin
+            field_storage.FHE_REFRESH_RATIO.E.value <= 8'h0;
+        end else if(field_combo.FHE_REFRESH_RATIO.E.load_next) begin
+            field_storage.FHE_REFRESH_RATIO.E.value <= field_combo.FHE_REFRESH_RATIO.E.next;
+        end
+    end
+    assign hwif_out.FHE_REFRESH_RATIO.E.value = field_storage.FHE_REFRESH_RATIO.E.value;
+    // Field: fhe_reg.FHE_REFRESH_RATIO.M
+    always_comb begin
+        automatic logic [19:0] next_c;
+        automatic logic load_next_c;
+        next_c = field_storage.FHE_REFRESH_RATIO.M.value;
+        load_next_c = '0;
+        if(decoded_reg_strb.FHE_REFRESH_RATIO && decoded_req_is_wr && hwif_in.fhe_ready) begin // SW write
+            next_c = (field_storage.FHE_REFRESH_RATIO.M.value & ~decoded_wr_biten[31:12]) | (decoded_wr_data[31:12] & decoded_wr_biten[31:12]);
+            load_next_c = '1;
+        end else if(hwif_in.FHE_REFRESH_RATIO.M.hwclr) begin // HW Clear
+            next_c = '0;
+            load_next_c = '1;
+        end
+        field_combo.FHE_REFRESH_RATIO.M.next = next_c;
+        field_combo.FHE_REFRESH_RATIO.M.load_next = load_next_c;
+    end
+    always_ff @(posedge clk or negedge hwif_in.reset_b) begin
+        if(~hwif_in.reset_b) begin
+            field_storage.FHE_REFRESH_RATIO.M.value <= 20'h0;
+        end else if(field_combo.FHE_REFRESH_RATIO.M.load_next) begin
+            field_storage.FHE_REFRESH_RATIO.M.value <= field_combo.FHE_REFRESH_RATIO.M.next;
+        end
+    end
+    assign hwif_out.FHE_REFRESH_RATIO.M.value = field_storage.FHE_REFRESH_RATIO.M.value;
 
     //--------------------------------------------------------------------------
     // Write response
@@ -582,7 +650,7 @@ module fhe_reg (
     logic [31:0] readback_data;
 
     // Assign readback values to a flattened array
-    logic [20-1:0][31:0] readback_array;
+    logic [21-1:0][31:0] readback_array;
     for(genvar i0=0; i0<2; i0++) begin
         assign readback_array[i0*1 + 0][31:0] = (decoded_reg_strb.FHE_NAME[i0] && !decoded_req_is_wr) ? hwif_in.FHE_NAME[i0].NAME.next : '0;
     end
@@ -606,7 +674,8 @@ module fhe_reg (
     assign readback_array[6][19:16] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.L.next : '0;
     assign readback_array[6][20:20] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.FFT_GENERATED.next : '0;
     assign readback_array[6][21:21] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.EVKGEN.next : '0;
-    assign readback_array[6][23:22] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.RSVD0.next : '0;
+    assign readback_array[6][22:22] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.REFRESH_RATIO.next : '0;
+    assign readback_array[6][23:23] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.RSVD0.next : '0;
     assign readback_array[6][24:24] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.DMA_STREAM.next : '0;
     assign readback_array[6][27:25] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.RSVD1.next : '0;
     assign readback_array[6][31:28] = (decoded_reg_strb.FHE_CAP && !decoded_req_is_wr) ? hwif_in.FHE_CAP.MAP_VERSION.next : '0;
@@ -633,6 +702,9 @@ module fhe_reg (
     assign readback_array[19][15:0] = (decoded_reg_strb.FHE_EVK && !decoded_req_is_wr) ? field_storage.FHE_EVK.GALOIS.value : '0;
     assign readback_array[19][19:16] = (decoded_reg_strb.FHE_EVK && !decoded_req_is_wr) ? field_storage.FHE_EVK.ROW.value : '0;
     assign readback_array[19][31:20] = (decoded_reg_strb.FHE_EVK && !decoded_req_is_wr) ? 12'h0 : '0;
+    assign readback_array[20][7:0] = (decoded_reg_strb.FHE_REFRESH_RATIO && !decoded_req_is_wr) ? field_storage.FHE_REFRESH_RATIO.E.value : '0;
+    assign readback_array[20][11:8] = (decoded_reg_strb.FHE_REFRESH_RATIO && !decoded_req_is_wr) ? 4'h0 : '0;
+    assign readback_array[20][31:12] = (decoded_reg_strb.FHE_REFRESH_RATIO && !decoded_req_is_wr) ? field_storage.FHE_REFRESH_RATIO.M.value : '0;
 
     // Reduce the array
     always_comb begin
@@ -640,7 +712,7 @@ module fhe_reg (
         readback_done = decoded_req & ~decoded_req_is_wr & ~decoded_strb_is_external;
         readback_err = '0;
         readback_data_var = '0;
-        for(int i=0; i<20; i++) readback_data_var |= readback_array[i];
+        for(int i=0; i<21; i++) readback_data_var |= readback_array[i];
         readback_data = readback_data_var;
     end
 

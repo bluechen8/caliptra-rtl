@@ -234,7 +234,8 @@ package fhe_reg_uvm;
         fhe_reg__FHE_CAP_bit_cg L_bit_cg[4];
         fhe_reg__FHE_CAP_bit_cg FFT_GENERATED_bit_cg[1];
         fhe_reg__FHE_CAP_bit_cg EVKGEN_bit_cg[1];
-        fhe_reg__FHE_CAP_bit_cg RSVD0_bit_cg[2];
+        fhe_reg__FHE_CAP_bit_cg REFRESH_RATIO_bit_cg[1];
+        fhe_reg__FHE_CAP_bit_cg RSVD0_bit_cg[1];
         fhe_reg__FHE_CAP_bit_cg DMA_STREAM_bit_cg[1];
         fhe_reg__FHE_CAP_bit_cg RSVD1_bit_cg[3];
         fhe_reg__FHE_CAP_bit_cg MAP_VERSION_bit_cg[4];
@@ -243,6 +244,7 @@ package fhe_reg_uvm;
         rand uvm_reg_field L;
         rand uvm_reg_field FFT_GENERATED;
         rand uvm_reg_field EVKGEN;
+        rand uvm_reg_field REFRESH_RATIO;
         rand uvm_reg_field RSVD0;
         rand uvm_reg_field DMA_STREAM;
         rand uvm_reg_field RSVD1;
@@ -266,8 +268,10 @@ package fhe_reg_uvm;
             this.FFT_GENERATED.configure(this, 1, 20, "RO", 1, 'h0, 1, 1, 0);
             this.EVKGEN = new("EVKGEN");
             this.EVKGEN.configure(this, 1, 21, "RO", 1, 'h0, 1, 1, 0);
+            this.REFRESH_RATIO = new("REFRESH_RATIO");
+            this.REFRESH_RATIO.configure(this, 1, 22, "RO", 1, 'h0, 1, 1, 0);
             this.RSVD0 = new("RSVD0");
-            this.RSVD0.configure(this, 2, 22, "RO", 1, 'h0, 0, 1, 0);
+            this.RSVD0.configure(this, 1, 23, "RO", 1, 'h0, 1, 1, 0);
             this.DMA_STREAM = new("DMA_STREAM");
             this.DMA_STREAM.configure(this, 1, 24, "RO", 1, 'h0, 1, 1, 0);
             this.RSVD1 = new("RSVD1");
@@ -279,6 +283,7 @@ package fhe_reg_uvm;
                 foreach(L_bit_cg[bt]) L_bit_cg[bt] = new();
                 foreach(FFT_GENERATED_bit_cg[bt]) FFT_GENERATED_bit_cg[bt] = new();
                 foreach(EVKGEN_bit_cg[bt]) EVKGEN_bit_cg[bt] = new();
+                foreach(REFRESH_RATIO_bit_cg[bt]) REFRESH_RATIO_bit_cg[bt] = new();
                 foreach(RSVD0_bit_cg[bt]) RSVD0_bit_cg[bt] = new();
                 foreach(DMA_STREAM_bit_cg[bt]) DMA_STREAM_bit_cg[bt] = new();
                 foreach(RSVD1_bit_cg[bt]) RSVD1_bit_cg[bt] = new();
@@ -588,6 +593,46 @@ package fhe_reg_uvm;
         endfunction : build
     endclass : fhe_reg__FHE_EVK
 
+    // Reg - fhe_reg::FHE_REFRESH_RATIO
+    class fhe_reg__FHE_REFRESH_RATIO extends uvm_reg;
+        protected uvm_reg_data_t m_current;
+        protected uvm_reg_data_t m_data;
+        protected bit            m_is_read;
+
+        fhe_reg__FHE_REFRESH_RATIO_bit_cg E_bit_cg[8];
+        fhe_reg__FHE_REFRESH_RATIO_bit_cg RSVD_bit_cg[4];
+        fhe_reg__FHE_REFRESH_RATIO_bit_cg M_bit_cg[20];
+        fhe_reg__FHE_REFRESH_RATIO_fld_cg fld_cg;
+        rand uvm_reg_field E;
+        rand uvm_reg_field RSVD;
+        rand uvm_reg_field M;
+
+        function new(string name = "fhe_reg__FHE_REFRESH_RATIO");
+            super.new(name, 32, build_coverage(UVM_CVR_ALL));
+        endfunction : new
+        extern virtual function void sample_values();
+        extern protected virtual function void sample(uvm_reg_data_t  data,
+                                                      uvm_reg_data_t  byte_en,
+                                                      bit             is_read,
+                                                      uvm_reg_map     map);
+
+        virtual function void build();
+            this.E = new("E");
+            this.E.configure(this, 8, 0, "RW", 1, 'h0, 1, 1, 0);
+            this.RSVD = new("RSVD");
+            this.RSVD.configure(this, 4, 8, "RO", 0, 'h0, 1, 1, 0);
+            this.M = new("M");
+            this.M.configure(this, 20, 12, "RW", 1, 'h0, 1, 1, 0);
+            if (has_coverage(UVM_CVR_REG_BITS)) begin
+                foreach(E_bit_cg[bt]) E_bit_cg[bt] = new();
+                foreach(RSVD_bit_cg[bt]) RSVD_bit_cg[bt] = new();
+                foreach(M_bit_cg[bt]) M_bit_cg[bt] = new();
+            end
+            if (has_coverage(UVM_CVR_FIELD_VALS))
+                fld_cg = new();
+        endfunction : build
+    endclass : fhe_reg__FHE_REFRESH_RATIO
+
     // Addrmap - fhe_reg
     class fhe_reg extends uvm_reg_block;
         rand fhe_reg__FHE_NAME FHE_NAME[2];
@@ -602,6 +647,7 @@ package fhe_reg_uvm;
         rand fhe_reg__FHE_XFER_LEFT FHE_XFER_LEFT;
         rand fhe_reg__fhe_slot_t FHE_SLOT[4];
         rand fhe_reg__FHE_EVK FHE_EVK;
+        rand fhe_reg__FHE_REFRESH_RATIO FHE_REFRESH_RATIO;
 
         function new(string name = "fhe_reg");
             super.new(name);
@@ -674,6 +720,11 @@ package fhe_reg_uvm;
 
             this.FHE_EVK.build();
             this.default_map.add_reg(this.FHE_EVK, 'h54);
+            this.FHE_REFRESH_RATIO = new("FHE_REFRESH_RATIO");
+            this.FHE_REFRESH_RATIO.configure(this);
+
+            this.FHE_REFRESH_RATIO.build();
+            this.default_map.add_reg(this.FHE_REFRESH_RATIO, 'h58);
         endfunction : build
     endclass : fhe_reg
 

@@ -185,7 +185,8 @@ package fhe_params_pkg;
     FHE_EC_TRANSPORT  = 4'd10,
     FHE_EC_ABORTED    = 4'd11,
     FHE_EC_BAD_GALOIS = 4'd12,
-    FHE_EC_BAD_ROW    = 4'd13
+    FHE_EC_BAD_ROW    = 4'd13,
+    FHE_EC_BAD_RATIO  = 4'd14  // REFRESH_RATIO.E > 20
   } fhe_err_e;
 
   //----------------------------------------------------------------

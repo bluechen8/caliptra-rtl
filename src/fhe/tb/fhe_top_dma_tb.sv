@@ -75,7 +75,8 @@ module fhe_top_dma_tb
   localparam logic [31:0] CAP_DMA = 32'd1 << 24;   // DMA_STREAM
   localparam int DMA_AW = 48;   // axi_dma address width (slot range checks)
   localparam logic [31:0] CAP_EXPECTED = 32'(N) | (32'(FHE_L) << 16) | (32'd1 << 20) | CAP_DMA | (32'd2 << 28)  // [20] generated twiddles
-                                        | (32'(FHE_L >= 2) << 21);                                             // [21] EVKGEN
+                                        | (32'(FHE_L >= 2) << 21)                                              // [21] EVKGEN
+                                        | (32'd1 << 22);                                                       // [22] REFRESH_RATIO
 
   localparam int     RT_SCALE    = 17 + LOGN;
   // The pre-reuse golden key was sampled from this 64-bit seed with IV 0, which
@@ -1055,6 +1056,29 @@ module fhe_top_dma_tb
   // A row j at key level L is L + 1 limbs per component (q_0..q_{L-1}, then
   // P = q_{FHE_L-1}); c0 goes to the c0 buffer and c1 to the c1 buffer.
   localparam logic [AHW-1:0] A_EVK = 'h54;
+  // REFRESH output ratio r = (2^20 + M) * 2^(e - 20) (docs/fhe/22).
+  localparam logic [AHW-1:0] A_RATIO = 'h58;
+  // Refresh-oracle ratios (M, e): r = 1, 1/2, 1.5, the largest r, s = 67.
+  localparam int RATIO_M [5] = '{0, 0, 1<<19, (1<<20)-1, (1<<20)-1};
+  localparam int RATIO_E [5] = '{0, -1, 0, 20, -47};
+  task automatic ratio_reg(input int m, input int e);
+    ahb_write(A_RATIO, {20'(m), 4'd0, 8'(e)});
+  endtask
+  // What the snapshot writes for a centred q0 coefficient x, centred again.
+  function automatic longint signed ratio_golden(input longint signed x, input int m, input int e);
+    logic signed [127:0] p, mul, y, q;
+    int sh;
+    sh  = 20 - e;
+    if (sh > 67) sh = 67;   // fhe_top's clamp; a larger shift also gives 0
+    q   = 128'(fhe_q(0));
+    mul = 128'((1 << 20) + m);
+    p   = 128'(x) * mul;
+    if (sh > 0) p = p + (128'sd1 <<< (sh - 1));
+    y = p >>> sh;
+    y = y % q;
+    if (y < 0) y = y + q;
+    return longint'(y > q / 2 ? y - q : y);
+  endfunction
   task automatic evk_reg(input int h, input int row);
     ahb_write(A_EVK, {12'd0, 4'(row), 16'(h)});
   endtask
@@ -1298,6 +1322,7 @@ module fhe_top_dma_tb
     cfg(el, 12'(rns_scale));
     evk_reg(inv_2n(5), 0);
     evk_slots();
+    ratio_reg(12345, -3);   // ZEROIZE must clear it too
     issue_cmd(FHE_EVKGEN, base);
     guard = 0;
     while (!(dut.cmd_q == FHE_EVKGEN && !dut.core.CORE.pwm_rst && dut.walker.op_w[10] &&
@@ -1313,6 +1338,8 @@ module fhe_top_dma_tb
     else begin $display("FAIL: ZEROIZE mid-EVKGEN left STATUS=0x%08h k0_ok %0d", d, dut.walker.k0_ok); errors++; end
     ahb_read(A_EVK, d);
     if (d != 0) begin $display("FAIL: ZEROIZE left EVK=0x%08h", d); errors++; end
+    ahb_read(A_RATIO, d);
+    if (d != 0) begin $display("FAIL: ZEROIZE left REFRESH_RATIO=0x%08h", d); errors++; end
     rekey("KEYGEN (restore seed A after EVKGEN)");
     $display("PASS evaluation keys: %0d rows", evk_rows);
   endtask
@@ -1345,8 +1372,50 @@ module fhe_top_dma_tb
   endtask
 
   // Every level 1..FHE_L against the resident key, which holds all FHE_L limbs.
+  // REFRESH with a ratio, on the level-l ciphertext at C0/C1, in place: x 1/2,
+  // then x 1.5, each decrypted against the scaled input. Both take the same
+  // cycles as each other and as r = 1 (unit_cycles, when not a rebuild): the
+  // ratio stage adds the same 3 cycles whatever the ratio or the data.
+  task automatic ratio_round_trip(input int l, input longint unit_cycles);
+    longint reco [], gold [0:N];
+    longint cyc [2];
+    logic [31:0] d;
+    real scale = 1.0;
+    reco = new[N];
+    for (int k = 0; k < 2; k++) begin
+      scale = scale * (k == 0 ? 0.5 : 1.5);
+      for (int i = 0; i <= N; i++) gold[i] = $realtobits($bitstoreal(g_input[i]) * scale);
+      cfg(l, 12'(rns_scale));
+      dec_slots();
+      set_slot(2, 64'(ADDR_C0)); set_slot(3, 64'(ADDR_C1));
+      if (k == 0) ratio_reg(0, -1); else ratio_reg(1 << 19, 0);
+      run_cmd(FHE_REFRESH, $sformatf("REFRESH x%s to level %0d", k == 0 ? "1/2" : "1.5", l));
+      cyc[k] = measured_cycles;
+      check_limbs_agree(l, $sformatf("ratio REFRESH level %0d", l));
+      cfg(1, 12'(i2f_val));
+      dec_slots();
+      run_cmd(FHE_DECRYPT, $sformatf("DECRYPT ratio-refreshed level-%0d ciphertext", l));
+      capture_slots(reco, ADDR_OUT);
+      check_fft(reco, gold, N, $sformatf("level %0d REFRESH x%g round trip", l, scale), 1.0e-3);
+    end
+    if (cyc[0] != cyc[1] || (unit_cycles >= 0 && cyc[0] != unit_cycles)) begin
+      $display("FAIL: REFRESH cycles depend on the ratio: r=1 %0d, 1/2 %0d, 1.5 %0d", unit_cycles, cyc[0], cyc[1]);
+      errors++;
+    end else $display("PASS REFRESH ratio at level %0d: %0d cycles for r = 1/2 and 1.5%s", l, cyc[0],
+                      unit_cycles >= 0 ? " and 1" : "");
+    // e > 20 is refused before any pass; the register keeps only M and e.
+    cfg(l, 12'(rns_scale));
+    ratio_reg(0, 21);
+    expect_reject(FHE_REFRESH, FHE_EC_BAD_RATIO, "REFRESH with ratio exponent 21");
+    ahb_write(A_RATIO, 32'hffff_ffff);
+    ahb_read(A_RATIO, d);
+    if (d != 32'hffff_f0ff) begin $display("FAIL: REFRESH_RATIO reads 0x%08h", d); errors++; end
+    ratio_reg(0, 0);
+  endtask
+
   task automatic level_sweep();
     longint reco [];
+    longint unit_cycles;
     int nonzero;
     reco = new[N];
     // Key: c0 = 0 and c1 = 1 (a constant NTT) recover s in every limb, so a
@@ -1386,12 +1455,14 @@ module fhe_top_dma_tb
       set_slot(2, 64'(ADDR_C0)); set_slot(3, 64'(ADDR_C1));
       if (l == 1) run_rebuilding(FHE_REFRESH, "REFRESH to level 1 with k0_ok cleared");
       else run_cmd(FHE_REFRESH, $sformatf("REFRESH to level %0d", l));
+      unit_cycles = measured_cycles;
       check_limbs_agree(l, $sformatf("REFRESH level %0d", l));
       cfg(1, 12'(i2f_val));
       dec_slots();
       run_cmd(FHE_DECRYPT, $sformatf("DECRYPT refreshed level-%0d ciphertext", l));
       capture_slots(reco, ADDR_OUT);
       check_fft(reco, g_input, N, $sformatf("level %0d REFRESH round trip", l), 1.0e-3);
+      if (l == 1 || l == FHE_L) ratio_round_trip(l, l == 1 ? -1 : unit_cycles);
     end
     $display("PASS level sweep: ENCRYPT and REFRESH at every level 1..%0d", FHE_L);
   endtask
@@ -2056,8 +2127,15 @@ module fhe_top_dma_tb
       for (int i=0;i<limbs*N;i++) begin
         original0[i]=dram[ADDR_C0/8+i]; original1[i]=dram[ADDR_C1/8+i];
       end
-      // Real ciphertext, then known positive/negative/center-boundary constants.
+      // Each ratio: real ciphertext, then known positive/negative/center-boundary
+      // constants. r = 1, 1/2, 1.5, the largest r (most values wrap) and s = 67.
+      // Trials 1 (fresh randomness) and 2 (zero) do not depend on the ratio:
+      // r = 1 only.
+      for (int ri=0;ri<5;ri++) begin
+      int rm, re;
+      rm = RATIO_M[ri]; re = RATIO_E[ri];
       for (int trial=0;trial<6;trial++) begin
+        if (ri>0 && (trial==1 || trial==2)) continue;
         if (trial>=2) begin
           longint unsigned c;
           case (trial)
@@ -2079,6 +2157,7 @@ module fhe_top_dma_tb
         set_slot(2,64'(ADDR_C0));
         set_slot(3,64'(ADDR_C1));
         refresh_samples=0; refresh_snapshots=0; refresh_lifts=0;
+        ratio_reg(rm, re);
         run_cmd(FHE_REFRESH,"REFRESH q0 to target chain");
         assert(refresh_samples==N && refresh_snapshots==N && refresh_lifts==limbs*N)
           else $fatal(1,"refresh length mismatch: samples=%0d snapshot=%0d lifts=%0d",refresh_samples,refresh_snapshots,refresh_lifts);
@@ -2096,11 +2175,11 @@ module fhe_top_dma_tb
           longint signed first_delta;
           for (int li=0;li<limbs;li++) begin
             got = dram[ADDR_OUT/8+li*N+i]>q[li]/2 ? dram[ADDR_OUT/8+li*N+i]-q[li] : dram[ADDR_OUT/8+li*N+i];
-            delta=got-before_coeff[i];
+            delta=got-ratio_golden(before_coeff[i], rm, re);
             // Centered q0 boundary can wrap after adding the fresh error.
             if(delta>$signed(q[li]/2)) delta-=$signed(q[li]);
             if(delta< -$signed(q[li]/2)) delta+=$signed(q[li]);
-            assert(delta==refresh_noise[i]) else $fatal(1,"refresh coefficient mismatch trial=%0d limb=%0d i=%0d before=%0d got=%0d delta=%0d",trial,li,i,before_coeff[i],got,delta);
+            assert(delta==refresh_noise[i]) else $fatal(1,"refresh coefficient mismatch ratio=%0d trial=%0d limb=%0d i=%0d before=%0d got=%0d delta=%0d",ri,trial,li,i,before_coeff[i],got,delta);
             if(li==0) first_delta=delta;
             else assert(delta==first_delta) else $fatal(1,"different refresh noise across limbs");
           end
@@ -2109,7 +2188,9 @@ module fhe_top_dma_tb
       for (int i=0;i<limbs*N;i++) begin
         dram[ADDR_C0/8+i]=original0[i]; dram[ADDR_C1/8+i]=original1[i];
       end
-      $display("PASS level refresh: real ciphertext, repeated refresh, signed center boundaries, common noise, no FFT");
+      end
+      ratio_reg(0, 0);
+      $display("PASS level refresh: real ciphertext, repeated refresh, signed center boundaries, common noise, no FFT; ratios 1, 1/2, 1.5, max (wrapping) and s = 67 exact");
     end
 
     // ---- Single-seed stream and command preconditions ----

@@ -106,7 +106,8 @@ addrmap fhe_reg {
         field {desc = "Installed limbs";} L[4];
         field {desc = "FFT twiddles generated (no stored table)";} FFT_GENERATED = 1'b0;
         field {desc = "EVKGEN present (CAP.L >= 2)";} EVKGEN = 1'b0;
-        field {desc = "Reserved";} RSVD0[2];
+        field {desc = "REFRESH_RATIO present: REFRESH rescales by REFRESH_RATIO";} REFRESH_RATIO = 1'b0;
+        field {desc = "Reserved";} RSVD0 = 1'b0;
         field {desc = "DMA stream transport present (always 1)";} DMA_STREAM = 1'b0;
         field {desc = "Reserved (was the firmware-forward stream)";} RSVD1[3];
         field {desc = "Register map version";} MAP_VERSION[4];
@@ -173,4 +174,22 @@ addrmap fhe_reg {
         field {desc = "Key row j, j < CONFIG.L";} ROW[4] = 4'b0;
         field {desc = "Reserved"; sw = r; hw = na; swwe = false; hwclr = false;} RSVD[12] = 12'b0;
     } FHE_EVK @ 0x54;
+
+    /* ---- REFRESH output scale ---- */
+    reg {
+        name = "FHE REFRESH ratio";
+        desc = "REFRESH writes round(x * r) mod q0 for each centred q0 coefficient x,
+                with r = (2^20 + M) * 2^(E - 20). Same layout as the REFRESH command
+                argument with its level field cleared; all zero gives r = 1. Firmware
+                writes it before every REFRESH. E > 20 (signed) is refused with
+                cause 14 before any pass.";
+        default sw = rw;
+        default hw = r;
+        default swwe = fhe_ready;
+        default hwclr = true;
+        default resetsignal = reset_b;
+        field {desc = "Signed exponent e, two's complement; r scales by 2^e";} E[8] = 8'b0;
+        field {desc = "Reserved"; sw = r; hw = na; swwe = false; hwclr = false;} RSVD[4] = 4'b0;
+        field {desc = "Mantissa fraction M; r = (1 + M / 2^20) * 2^e";} M[20] = 20'b0;
+    } FHE_REFRESH_RATIO @ 0x58;
 };
