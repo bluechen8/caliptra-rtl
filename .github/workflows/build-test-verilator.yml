@@ -4,8 +4,7 @@
 name: Verilator
 
 on:
-  push:
-    branches: ["main", "dev-goog", "dev-msft"]
+  # Automatic runs are off in this fork: checkout cannot fetch the private formal-toolkit submodule.
   workflow_call:
     inputs:
       run_vltr:

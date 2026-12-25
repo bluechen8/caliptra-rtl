@@ -6,7 +6,7 @@ name: Pull Request
 
 on:
   workflow_dispatch:
-  pull_request:
+  # Automatic runs are off in this fork: checkout cannot fetch the private formal-toolkit submodule.
 
 jobs:
   # Call auxiliary workflows

@@ -5,8 +5,7 @@ name: Register Documentation
 on:
   workflow_dispatch:
   workflow_call:
-  push:
-    branches: ["main"]
+  # Automatic runs are off in this fork: checkout cannot fetch the private formal-toolkit submodule.
 
 jobs:
   build:
